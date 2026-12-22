@@ -23,6 +23,8 @@ button:focus-visible{outline:3px solid #c0392b;outline-offset:3px}
 h2{font-size:21px;margin:34px 0 10px}
 #book p{margin:10px 2px}
 .big{display:flex;align-items:center;justify-content:center;width:100%;min-height:60px;border-radius:12px;background:#111;color:#fff;font:600 19px/1.2 system-ui,"Noto Sans SC",sans-serif;cursor:pointer}
+#paste{background:#fff;color:#111;border:2px solid #111;margin-bottom:14px}
+#pasted{width:100%;min-height:52px;margin-bottom:14px;padding:0 14px;border:2px solid #c0392b;border-radius:12px;font:17px system-ui,sans-serif}
 #pick{background:#fff;color:#111;border:2px solid #111}
 #file{position:absolute;opacity:0;width:1px;height:1px}
 #file:focus-visible+#pick{outline:3px solid #c0392b;outline-offset:3px}
@@ -42,6 +44,8 @@ h2{font-size:21px;margin:34px 0 10px}
 <div id="face"><div id="t">--:--</div><div id="d"></div></div>
 <button id="go"></button>
 <p id="s" role="status"></p>
+<button id="paste" class="big">粘贴新词</button>
+<input id="pasted" hidden placeholder="长按这里，选粘贴" aria-label="粘贴新词" autocomplete="off">
 <div id="list"></div>
 <section id="book"><h2>看书</h2>
 <input type="file" id="file" accept=".txt,text/plain"><label for="file" id="pick" class="big">选一本 TXT</label>
@@ -79,18 +83,31 @@ try { queue = JSON.parse(localStorage.getItem('wordcard-queue')) || []; } catch 
 const keep = () => { try { localStorage.setItem('wordcard-queue', JSON.stringify(queue)); } catch (e) {} };
 function takeFromLink() {
   if (!location.hash.startsWith('#w=')) return;
+  if (!takeWords(location.hash.slice(3))) say('这个链接里的单词读不出来，请回生词本再点一次。');
+  history.replaceState(null, '', location.pathname);
+}
+function takeWords(code) {
   try {
-    const b = atob(location.hash.slice(3).replace(/-/g, '+').replace(/_/g, '/'));
+    const b = atob(code.replace(/-/g, '+').replace(/_/g, '/'));
     const list = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0))));
     for (const x of list) {
       const w = { w: String(x.w || '').trim(), ipa: String(x.ipa || ''), pos: String(x.pos || ''), zh: String(x.zh || ''), ex: String(x.ex || '') };
       if (!w.w) continue;
       queue = queue.filter(q => q.w.toLowerCase() !== w.w.toLowerCase()); queue.push(w);
     }
-    keep();
-  } catch (e) { say('这个链接里的单词读不出来，请回生词本再点一次。'); }
-  history.replaceState(null, '', location.pathname);
+    keep(); return true;
+  } catch (e) { return false; }
 }
+function takePasted(s) {
+  const m = /#w=([\w-]+)/.exec(s);
+  if (!m || !takeWords(m[1])) { say('粘贴的不是新词。先在生词本里点“复制新词”，再回来粘贴。'); return; }
+  $('pasted').hidden = true; $('pasted').value = ''; draw(); say('看看卡片对不对，再点发送，选 HINK_ 开头的那个。');
+}
+$('paste').onclick = async () => {
+  try { takePasted(await navigator.clipboard.readText()); }
+  catch (e) { $('pasted').hidden = false; $('pasted').focus(); say('在下面的框里长按，选“粘贴”。'); }
+};
+$('pasted').oninput = () => takePasted($('pasted').value);
 function draw() {
   $('go').textContent = queue.length ? '发送 ' + queue.length + ' 个词' : '连接单词机，对时';
   $('list').replaceChildren(...queue.map(w => {
@@ -209,7 +226,7 @@ for (const z of [16, 14]) $('z' + z).onclick = () => { if (size !== z) { size = 
 $('file').onchange = async () => {
   const f = $('file').files[0]; if (!f) return;
   try { text = decodeText(await f.arrayBuffer()); } catch (e) { $('info').textContent = '这个文件读不出来'; return; }
-  title = f.name.replace(/\.txt$/i, ''); $('file').value = ''; relay();
+  title = f.name.replace(/\.txt$/i, '').replace(/_/g, ' ').trim(); $('file').value = ''; relay();
 };
 async function startBook(l) {
   for (let i = 0; ; i++) {
