@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>单词机</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f3efe6;color:#111;font:17px/1.6 system-ui,"Noto Sans SC",sans-serif;display:grid;place-items:center;padding:24px}
+main{width:100%;max-width:420px}
+#face{background:#e4e1da;border:10px solid #fff;border-radius:14px;box-shadow:0 8px 24px #0002;text-align:center;padding:22px 8px;margin-bottom:28px}
+#t{font-size:76px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#d{font-weight:600;margin-top:12px}
+button{width:100%;min-height:60px;border:0;border-radius:12px;background:#111;color:#fff;font:600 20px/1 inherit;font-family:inherit}
+button:disabled{opacity:.5}
+button:focus-visible{outline:3px solid #c0392b;outline-offset:3px}
+#s{min-height:3.2em;margin:18px 2px 0}
+</style></head><body><main>
+<div id="face"><div id="t">--:--</div><div id="d"></div></div>
+<button id="go">连接单词机，对时</button>
+<p id="s" role="status">点一下，在弹出的列表里选 HINK_ 开头的那个。</p>
+</main>
+<script>
+const SERVICE = '13187b10-eba9-a3ba-044e-83d3217d9a38', WRITE = '4b646063-6264-f3a7-8941-e65356ea82fe';
+const $ = id => document.getElementById(id), two = n => String(n).padStart(2, '0');
+const say = s => { $('s').textContent = s; };
+function show() {
+  const n = new Date();
+  $('t').textContent = two(n.getHours()) + ':' + two(n.getMinutes());
+  $('d').textContent = (n.getMonth() + 1) + '月' + n.getDate() + '日 周' + '日一二三四五六'[n.getDay()];
+}
+/* 0x10, year-2000, month, day, weekday (0 = Monday), hour, minute, second */
+function timeCommand(n) {
+  return new Uint8Array([0x10, n.getFullYear() - 2000, n.getMonth() + 1, n.getDate(), (n.getDay() + 6) % 7, n.getHours(), n.getMinutes(), n.getSeconds()]);
+}
+$('go').onclick = async () => {
+  let device;
+  $('go').disabled = true;
+  try {
+    if (!navigator.bluetooth) throw new Error('这个浏览器用不了蓝牙，请用手机上的 Chrome 打开');
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'HINK_' }], optionalServices: [SERVICE] });
+    let c;
+    for (let i = 1; !c; i++) {
+      say('正在连接 ' + device.name + '，第 ' + i + ' 次…');
+      try { c = await (await (await device.gatt.connect()).getPrimaryService(SERVICE)).getCharacteristic(WRITE); }
+      catch (e) { if (i === 3) throw e; await new Promise(r => setTimeout(r, 1000)); }
+    }
+    const cmd = timeCommand(new Date());
+    if (c.properties.write) await c.writeValueWithResponse(cmd); else await c.writeValueWithoutResponse(cmd);
+    await new Promise(r => setTimeout(r, 500));
+    say('对好了！单词机几秒后会显示时间。');
+  } catch (e) {
+    say(e.name === 'NotFoundError' ? '没有选设备。再点一次试试。' : '没成功：' + e.message);
+  } finally {
+    if (device && device.gatt.connected) device.gatt.disconnect();
+    $('go').disabled = false;
+  }
+};
+show(); setInterval(show, 1000);
+</script></body></html>
