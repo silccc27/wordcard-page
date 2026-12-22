@@ -3,56 +3,128 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>单词机</title>
 <style>
+@font-face{font-family:DV;src:url(fonts/dejavu.woff2)}
+@font-face{font-family:DV;font-weight:700;src:url(fonts/dejavu-Bold.woff2)}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f3efe6;color:#111;font:17px/1.6 system-ui,"Noto Sans SC",sans-serif;display:grid;place-items:center;padding:24px}
-main{width:100%;max-width:420px}
-#face{background:#e4e1da;border:10px solid #fff;border-radius:14px;box-shadow:0 8px 24px #0002;text-align:center;padding:22px 8px;margin-bottom:28px}
-#t{font-size:76px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
-#d{font-weight:600;margin-top:12px}
-button{width:100%;min-height:60px;border:0;border-radius:12px;background:#111;color:#fff;font:600 20px/1 inherit;font-family:inherit}
+body{margin:0;min-height:100vh;background:#f3efe6;color:#111;font:17px/1.6 system-ui,"Noto Sans SC",sans-serif;padding:24px}
+main{width:100%;max-width:420px;margin:0 auto}
+#face{background:#e4e1da;border:10px solid #fff;border-radius:14px;box-shadow:0 8px 24px #0002;text-align:center;padding:18px 8px;margin-bottom:22px}
+#t{font-size:64px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#d{font-weight:600;margin-top:10px}
+button{border:0;border-radius:12px;font:600 19px/1.2 system-ui,"Noto Sans SC",sans-serif;cursor:pointer}
 button:disabled{opacity:.5}
 button:focus-visible{outline:3px solid #c0392b;outline-offset:3px}
-#s{min-height:3.2em;margin:18px 2px 0}
+#go{width:100%;min-height:60px;background:#111;color:#fff}
+#s{min-height:3.2em;margin:16px 2px}
+.w{background:#fff;border-radius:14px;padding:12px;margin-bottom:14px;box-shadow:0 3px 12px #0001}
+.w canvas{display:block;width:100%;image-rendering:pixelated;border:1px solid #ddd;margin-bottom:8px}
+.w div{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.w button{min-height:44px;padding:0 14px;background:#eee;font-size:16px}
+.w.ok{opacity:.55}
 </style></head><body><main>
 <div id="face"><div id="t">--:--</div><div id="d"></div></div>
-<button id="go">连接单词机，对时</button>
-<p id="s" role="status">点一下，在弹出的列表里选 HINK_ 开头的那个。</p>
+<button id="go"></button>
+<p id="s" role="status"></p>
+<div id="list"></div>
 </main>
+<script src="cards.js"></script>
 <script>
 const SERVICE = '13187b10-eba9-a3ba-044e-83d3217d9a38', WRITE = '4b646063-6264-f3a7-8941-e65356ea82fe';
-const $ = id => document.getElementById(id), two = n => String(n).padStart(2, '0');
+const READY = 1, STORED = 2, BUSY = 3, DAMAGED = 4, FULL = 5;
+const $ = id => document.getElementById(id), two = n => String(n).padStart(2, '0'), wait = ms => new Promise(r => setTimeout(r, ms));
 const say = s => { $('s').textContent = s; };
-function show() {
+const plain = e => new Error(e);
+
+/* Words wait here until the tag says it has stored them. */
+let queue = [];
+try { queue = JSON.parse(localStorage.getItem('wordcard-queue')) || []; } catch (e) {}
+const keep = () => { try { localStorage.setItem('wordcard-queue', JSON.stringify(queue)); } catch (e) {} };
+function takeFromLink() {
+  if (!location.hash.startsWith('#w=')) return;
+  try {
+    const b = atob(location.hash.slice(3).replace(/-/g, '+').replace(/_/g, '/'));
+    const list = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0))));
+    for (const x of list) {
+      const w = { w: String(x.w || '').trim(), ipa: String(x.ipa || ''), pos: String(x.pos || ''), zh: String(x.zh || ''), ex: String(x.ex || '') };
+      if (!w.w) continue;
+      queue = queue.filter(q => q.w.toLowerCase() !== w.w.toLowerCase()); queue.push(w);
+    }
+    keep();
+  } catch (e) { say('这个链接里的单词读不出来，请回生词本再点一次。'); }
+  history.replaceState(null, '', location.pathname);
+}
+function draw() {
+  $('go').textContent = queue.length ? '发送 ' + queue.length + ' 个词' : '连接单词机，对时';
+  $('list').replaceChildren(...queue.map(w => {
+    const box = document.createElement('div'); box.className = 'w';
+    const c = document.createElement('canvas'), p = pictures(w); c.width = 250; c.height = 250;
+    p.forEach((im, i) => c.getContext('2d').putImageData(im.view, 0, i * 128));
+    const row = document.createElement('div'), name = document.createElement('b'), no = document.createElement('button');
+    name.textContent = w.w; no.textContent = '不发这个';
+    no.onclick = () => { queue = queue.filter(q => q !== w); keep(); draw(); };
+    row.append(name, no); box.append(c, row); return box;
+  }));
+}
+function tick() {
   const n = new Date();
   $('t').textContent = two(n.getHours()) + ':' + two(n.getMinutes());
   $('d').textContent = (n.getMonth() + 1) + '月' + n.getDate() + '日 周' + '日一二三四五六'[n.getDay()];
 }
-/* 0x10, year-2000, month, day, weekday (0 = Monday), hour, minute, second */
-function timeCommand(n) {
-  return new Uint8Array([0x10, n.getFullYear() - 2000, n.getMonth() + 1, n.getDate(), (n.getDay() + 6) % 7, n.getHours(), n.getMinutes(), n.getSeconds()]);
+/* 0x10, year-2000, month, day, weekday (0 = Monday), hour, minute, second, show the clock */
+const timeCommand = (n, show) => new Uint8Array([0x10, n.getFullYear() - 2000, n.getMonth() + 1, n.getDate(), (n.getDay() + 6) % 7, n.getHours(), n.getMinutes(), n.getSeconds(), show ? 1 : 0]);
+
+async function sendWord(w, write, answer) {
+  const m = message(w);
+  for (let i = 0; ; i++) {
+    await write(m.start);
+    if (await answer() === READY) break;
+    if (i === 25) throw plain('单词机一直在忙，过一会儿再试');
+    await wait(1000);
+  }
+  for (let i = 0; i < m.parts.length; i++) {
+    await write(m.parts[i]);
+    if (i % 8 === 0) say('正在发 ' + w.w + '… ' + Math.round(i * 100 / m.parts.length) + '%');
+  }
+  await write(new Uint8Array([0x22])); await wait(300);
+  return answer();
 }
 $('go').onclick = async () => {
-  let device;
+  let device, sent = 0;
   $('go').disabled = true;
   try {
-    if (!navigator.bluetooth) throw new Error('这个浏览器用不了蓝牙，请用手机上的 Chrome 打开');
-    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'HINK_' }], optionalServices: [SERVICE] });
-    let c;
+    if (!navigator.bluetooth) throw plain('这个浏览器用不了蓝牙，请用手机上的 Chrome 打开');
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'HINK_' }], optionalServices: [SERVICE, 'battery_service'] });
+    let c, b;
     for (let i = 1; !c; i++) {
       say('正在连接 ' + device.name + '，第 ' + i + ' 次…');
-      try { c = await (await (await device.gatt.connect()).getPrimaryService(SERVICE)).getCharacteristic(WRITE); }
-      catch (e) { if (i === 3) throw e; await new Promise(r => setTimeout(r, 1000)); }
+      try {
+        const g = await device.gatt.connect();
+        b = await (await g.getPrimaryService('battery_service')).getCharacteristic('battery_level');
+        c = await (await g.getPrimaryService(SERVICE)).getCharacteristic(WRITE);
+      } catch (e) { c = null; if (i === 3) throw e; await wait(1000); }
     }
-    const cmd = timeCommand(new Date());
-    if (c.properties.write) await c.writeValueWithResponse(cmd); else await c.writeValueWithoutResponse(cmd);
-    await new Promise(r => setTimeout(r, 500));
-    say('对好了！单词机几秒后会显示时间。');
+    const write = d => c.writeValueWithResponse(d), answer = async () => (await b.readValue()).getUint8(0);
+    const words = queue.slice();
+    await write(timeCommand(new Date(), !words.length));
+    for (const w of words) {
+      let r = await sendWord(w, write, answer);
+      if (r === DAMAGED) r = await sendWord(w, write, answer);
+      if (r === FULL) throw plain('单词机满了。先在单词机上把几个新词标成“记住了”，再来发');
+      if (r !== STORED) throw plain('单词机没说收到（' + r + '），它可能还是旧版程序');
+      queue = queue.filter(q => q !== w); keep(); sent++;
+    }
+    await wait(300);
+    say(sent ? '收到了 ' + sent + ' 个词！单词机马上会显示最后一个，时间也顺便对好了。' : '对好了！单词机几秒后会显示时间。');
   } catch (e) {
-    say(e.name === 'NotFoundError' ? '没有选设备。再点一次试试。' : '没成功：' + e.message);
+    say(e.name === 'NotFoundError' ? '没有选设备。再点一次试试。' : (sent ? '发了 ' + sent + ' 个，后面没成功：' : '没成功：') + e.message);
   } finally {
     if (device && device.gatt.connected) device.gatt.disconnect();
-    $('go').disabled = false;
+    $('go').disabled = false; draw();
   }
 };
-show(); setInterval(show, 1000);
+takeFromLink(); addEventListener('hashchange', () => { takeFromLink(); draw(); });
+if (!$('s').textContent) say(queue.length ? '看看卡片对不对，再点发送，选 HINK_ 开头的那个。' : '点一下，在弹出的列表里选 HINK_ 开头的那个。');
+tick(); setInterval(tick, 1000);
+$('go').textContent = '…';
+Promise.all([document.fonts.load('20px DV', 'aʌ'), document.fonts.load('bold 20px DV', 'aʌ')]).catch(() => {}).then(draw);
 </script></body></html>
