@@ -20,11 +20,23 @@ function decodeText(buffer) {
   const tries = ['utf-8', 'gb18030'].map(n => new TextDecoder(n).decode(b)), bad = t => t.split('\ufffd').length;
   return bad(tries[0]) <= bad(tries[1]) ? tries[0] : tries[1];
 }
+/* English files often break lines in the middle of a sentence: join them again. */
+function joinWrapped(lines) {
+  const latin = l => (l.match(/[A-Za-z]/g) || []).length > l.length / 2, full = lines.filter(l => l.trim());
+  const wrapped = full.length > 20 && full.length < lines.length && full.filter(latin).length > full.length * .8 && full.filter(l => l.length > 90).length < full.length / 50 && full.filter(l => l.length > 50).length > full.length / 2;
+  const out = [];
+  for (const l of lines) {
+    const p = out[out.length - 1], s = l.trim();
+    if (p && s && latin(p) && latin(s) && (wrapped ? !/^\s{2,}/.test(l) : p.length >= 40 && (/^[a-z]/.test(s) || /[A-Za-z,]$/.test(p)))) out[out.length - 1] = p.trimEnd() + ' ' + s;
+    else out.push(l);
+  }
+  return out;
+}
 function cleanText(text, font) {
-  return text.replace(/^\ufeff/, '').split(/\r\n|\r|\n|\u2028|\u2029/).map(l => {
+  return joinWrapped(text.replace(/^\ufeff/, '').split(/\r\n|\r|\n|\u2028|\u2029/)).map(l => {
     l = l.replace(/[\u3000\s]+/g, ' ').trim(); if (!l) return '';
     const latin = (l.match(/[A-Za-z]/g) || []).length > l.length / 2;
-    if (latin) l = l.replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, '...').replace(/[—–]/g, '-');
+    if (latin) l = l.replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, '...').replace(/(\d)[—–](?=\d)/g, '$1-').replace(/\s*[—–]+\s*/g, ' - ').trim();
     else l = l.replace(/([A-Za-z])’([A-Za-z])/g, "$1'$2");
     l = [...l].map(ch => font.has(ch) ? ch : '□').join('');
     return (latin ? '  ' : '\u3000\u3000') + l;
@@ -104,6 +116,33 @@ function drawBookPage(book, page) {
   x = 246 - w; for (const g of s) x = put(g, x, 110, true);
   return dots;
 }
+/* Page i as running text, with the pages around it for whole sentences:
+ * { text, from, to }, the page itself being text.slice(from, to). */
+function pageText(pages, i) {
+  let text = '', from = 0, to = 0;
+  for (let k = Math.max(0, i - 1); k <= i + 1 && k < pages.length; k++) for (let n = 0; n < pages[k].length; n++) {
+    const l = pages[k][n], latin = /[\x21-\u024f]$/.test(text) && /^[\x21-\u024f]/.test(l);
+    if (text) text += /^(  |\u3000)/.test(l) ? '\n' : latin && !/[^ ]-$/.test(text) ? ' ' : '';
+    if (k === i && !n) from = text.length;
+    text += l.trim(); if (k === i) to = text.length;
+  }
+  return { text, from, to };
+}
+const WORD = /[A-Za-z\u00c0-\u024f]+(?:['-][A-Za-z\u00c0-\u024f]+)*/g;
+function sentenceAt(text, at, length) {
+  const a = text.lastIndexOf('\n', at) + 1, b = (text + '\n').indexOf('\n', at), para = text.slice(a, b), p = at - a;
+  let from = 0, to = para.length;
+  for (const m of para.matchAll(/[.!?]["')\]]*\s+(?=["'(\[]*[A-Z])/g)) {
+    if (/\b(Mr|Mrs|Ms|Dr|St|Prof)$/.test(para.slice(0, m.index))) continue;
+    const e = m.index + m[0].length; if (e <= p) from = e; else { to = e; break; }
+  }
+  if (to - from > 220) {        /* very long: the part around the word */
+    const f = Math.max(from, p - 110), e = Math.min(to, p + length + 100);
+    return (f > from ? '...' + para.slice(para.indexOf(' ', f) + 1, p) : para.slice(f, p)) + (e < to ? para.slice(p, Math.max(p + length, para.lastIndexOf(' ', e))) + '...' : para.slice(p, e)).trim();
+  }
+  const s = para.slice(from, to).trim();
+  return s.split('"').length % 2 ? s : s.replace(/^"|"$/, '');           /* half a pair of quotes */
+}
 /* The packets for the tag: the piece with the header goes last. */
 function bookPieces(book) {
   const order = []; for (let i = 1; i * 4096 < book.length; i++) order.push(i); order.push(0);
@@ -114,4 +153,4 @@ function bookPieces(book) {
     return { n, parts, end };
   });
 }
-if (typeof module !== 'undefined') module.exports = { readFont, decodeText, layPages, encodePages, splitParts, textId, drawBookPage, bookPieces, cleanText, breakLines, NOT_FIRST, NOT_LAST, BOOK_ROOM };
+if (typeof module !== 'undefined') module.exports = { readFont, decodeText, layPages, encodePages, splitParts, textId, drawBookPage, bookPieces, pageText, sentenceAt, WORD, cleanText, breakLines, NOT_FIRST, NOT_LAST, BOOK_ROOM };
