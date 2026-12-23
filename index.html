@@ -50,8 +50,9 @@ h2{font-size:21px;margin:34px 0 10px}
 <section id="book"><h2>看书</h2>
 <input type="file" id="file" accept=".txt,text/plain"><label for="file" id="pick" class="big">选一本 TXT</label>
 <p id="info" role="status"></p>
+<div class="row"><button id="cmp" class="fill">试三种字体</button></div>
 <div id="ready" hidden>
-<div class="row"><button id="z16" class="fill">大字</button><button id="z14" class="fill">小字</button></div>
+<div class="row" id="sizes"><button id="z16" class="fill">大字</button><button id="z14" class="fill">小字</button></div>
 <div class="row" id="partrow"><select id="part" class="fill" aria-label="传第几部分"></select></div>
 <canvas id="page" width="250" height="122"></canvas>
 <div class="row"><button id="prev" aria-label="上一页">‹</button><span id="where" class="fill"></span><button id="next" aria-label="下一页">›</button></div>
@@ -160,7 +161,7 @@ async function link(device, tell) {
   }
 }
 const why = e => e.name === 'NotFoundError' ? '没有选设备。再点一次试试。' : '没成功：' + e.message;
-const lock = on => { for (const id of ['go', 'sendbook', 'jumpgo', 'collect', 'file', 'z16', 'z14', 'part']) $(id).disabled = on; };
+const lock = on => { for (const id of ['go', 'sendbook', 'jumpgo', 'collect', 'cmp', 'file', 'z16', 'z14', 'part']) $(id).disabled = on; };
 $('go').onclick = async () => {
   let device, sent = 0;
   lock(true);
@@ -202,8 +203,16 @@ async function layBook() {
   $('partrow').hidden = parts.length < 2;
   $('z16').setAttribute('aria-pressed', size === 16); $('z14').setAttribute('aria-pressed', size === 14);
   $('info').textContent = title + '：' + text.replace(/\s/g, '').length + ' 字，' + pages.length + ' 页' + (parts.length > 1 ? '。一次装不下，分成 ' + parts.length + ' 部分，看完一部分再传下一部分。' : '');
-  $('ready').hidden = false; tellBook(''); takePart(0);
+  $('sizes').hidden = $('ready').hidden = false; tellBook(''); takePart(0);
 }
+$('cmp').onclick = async () => {        /* a ready-made book: one page in three fonts, twice */
+  lock(true);
+  try {
+    const f = await fetch('fonts/compare.bin'); if (!f.ok) throw plain('没下载下来，检查一下网络');
+    book = new Uint8Array(await f.arrayBuffer()); part = []; title = '试三种字体'; text = ''; at = 0;
+    $('info').textContent = '同一段话，三种字体，一共 6 页：4、5、6 页和 1、2、3 页一样。'; $('sizes').hidden = $('partrow').hidden = true; $('ready').hidden = false; tellBook(''); showPage();
+  } catch (e) { $('info').textContent = '没成功：' + e.message; } finally { lock(false); }
+};
 function takePart(n) {
   $('part').value = n; const p = part = pages.slice(...parts[n]);
   book = encodePages(p, font, textId(p, font)); at = 0; showPage();
@@ -247,7 +256,7 @@ $('sendbook').onclick = async () => {
       try {
         if (!l) {
           l = await link(device, tellBook);
-          if (first) { await l.write(timeCommand(new Date(), false)); await rescue(l); await keepBook(sending); }
+          if (first) { await l.write(timeCommand(new Date(), false)); await rescue(l); if (sending.pages.length) await keepBook(sending); }
           first = false; await startBook(l);
         }
         const { parts: ps, end } = pieces[k];
